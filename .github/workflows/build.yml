@@ -1,0 +1,91 @@
+
+name: Build 3106 IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 3106]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Buscar proyecto Xcode
+        id: locate
+        run: |
+          echo "Buscando proyecto 3106..."
+          find . -name "*.xcodeproj" -type d
+
+          PROJECT=$(find "$GITHUB_WORKSPACE" \
+            -type d -name "ThreeOneOSSix.xcodeproj" \
+            -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: No se encontro ThreeOneOSSix.xcodeproj"
+            find . -maxdepth 4 -type f | head -200
+            exit 1
+          fi
+
+          ROOT=$(dirname "$PROJECT")
+
+          echo "Proyecto encontrado: $PROJECT"
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+
+      - name: Verificar Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project "$PROJECT"
+
+      - name: Ejecutar pruebas
+        run: |
+          cd "$ROOT"
+          bash Tests/run_policy_tests.sh
+
+      - name: Compilar 3106
+        run: |
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme 3106 \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Crear IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/DerivedData/Build/Products" \
+            -type d -name "3106.app" -print -quit)
+
+          if [ -z "$APP" ]; then
+            echo "ERROR: No se genero 3106.app"
+            exit 1
+          fi
+
+          VERSION=$(/usr/libexec/PlistBuddy \
+            -c "Print :CFBundleShortVersionString" \
+            "$APP/Info.plist")
+
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+
+          zip -qry "3106-${VERSION}-unsigned.ipa" Payload
+
+          shasum -a 256 "3106-${VERSION}-unsigned.ipa"
+
+      - name: Descargar IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3106-IPA
+          path: "*.ipa"
+          if-no-files-found: error
